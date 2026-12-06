@@ -1,0 +1,178 @@
+# Public proof that each encrypted deposit is the real, buildable CabinetPass source.
+#
+# For every new deposit this workflow, in public view:
+#   1. checks the deposit's signature and hashes (no key needed);
+#   2. decrypts it with the CI build key (GitHub secret CP_ESCROW_CI_KEY);
+#   3. builds the Android app as a separate "CabinetPass Verify" app
+#      (app ID com.cabinetpass.app.verify, debug-signed, Pro purchases do not work);
+#   4. publishes one APK per CPU type (arm64-v8a, armeabi-v7a, x86_64) as a GitHub
+#      release with SHA256SUMS and a signed build attestation that links each APK
+#      to this workflow run and to the deposit it was built from.
+#
+# Release tag: v<app version>-build<build number>-<deposit>, e.g.
+#   v1.2.7-build13-20261206-a1b2c3d4e5f6
+# One release per deposit. Re-running the workflow for the same deposit replaces
+# that release's files.
+#
+# The decrypted source never leaves the runner: no file listings, no build logs,
+# no artifacts other than the APKs.
+name: Verify deposit build
+
+on:
+  push:
+    branches: [main]
+    paths: ["deposits/**"]
+  workflow_dispatch:
+    inputs:
+      deposit:
+        description: "Deposit folder name (default: deposits/LATEST)"
+        required: false
+
+permissions:
+  contents: write       # create the release
+  id-token: write       # build attestation
+  attestations: write
+
+concurrency:
+  group: verify-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      FLUTTER_VERSION: "3.47.5"
+      AGE_VERSION: "v1.4.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pick deposit
+        id: dep
+        run: |
+          name="${{ github.event.inputs.deposit }}"
+          [ -n "$name" ] || name=$(cat deposits/LATEST)
+          [ -f "deposits/$name/MANIFEST" ] || { echo "no deposit $name"; exit 1; }
+          echo "name=$name" >>"$GITHUB_OUTPUT"
+          echo "Deposit: $name"
+          grep -E '^(source_commit|source_commit_date|snapshot_commit|snapshot_tree|cipher_sha256):' "deposits/$name/MANIFEST"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Install age (checked by the Go checksum database)
+        run: |
+          go install "filippo.io/age/cmd/...@${AGE_VERSION}"
+          echo "$(go env GOPATH)/bin" >>"$GITHUB_PATH"
+
+      - name: Check signature and hashes (no key)
+        run: ./cpescrow.sh verify "deposits/${{ steps.dep.outputs.name }}"
+
+      - name: Decrypt with the CI build key
+        env:
+          CP_ESCROW_CI_KEY: ${{ secrets.CP_ESCROW_CI_KEY }}
+        run: |
+          [ -n "$CP_ESCROW_CI_KEY" ] || { echo "secret CP_ESCROW_CI_KEY is not set"; exit 1; }
+          umask 077
+          printf '%s\n' "$CP_ESCROW_CI_KEY" >"$RUNNER_TEMP/ci.key"
+          ./cpescrow.sh decrypt "deposits/${{ steps.dep.outputs.name }}" "$RUNNER_TEMP/ci.key" "$RUNNER_TEMP/src" \
+            | grep -E '^(✔|•)' | grep -v 'restored to' || true
+          rm -f "$RUNNER_TEMP/ci.key"
+          [ -d "$RUNNER_TEMP/src/.git" ] || { echo "decryption failed"; exit 1; }
+          echo "Decrypted and matched snapshot $(git -C "$RUNNER_TEMP/src" rev-parse --short=12 HEAD)"
+
+      - name: Make it a separate verification app
+        working-directory: ${{ runner.temp }}/src
+        run: |
+          # Different app ID so it installs next to the Play Store app and cannot replace it.
+          grep -q 'applicationId = "com.cabinetpass.app"' android/app/build.gradle.kts
+          sed -i 's/applicationId = "com.cabinetpass.app"/applicationId = "com.cabinetpass.app.verify"/' android/app/build.gradle.kts
+          grep -q 'android:label="CabinetPass"' android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:label="CabinetPass"/android:label="CabinetPass Verify"/' android/app/src/main/AndroidManifest.xml
+          rm -f android/key.properties   # always debug-signed
+          v=$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '[:space:]')
+          echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$' || { echo "unexpected pubspec version: $v"; exit 1; }
+          echo "APP_VERSION=${v%%+*}" >>"$GITHUB_ENV"
+          echo "APP_BUILD=${v##*+}" >>"$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Build APKs (output kept private)
+        working-directory: ${{ runner.temp }}/src
+        run: |
+          if ! { flutter pub get && flutter build apk --release --split-per-abi --obfuscate --split-debug-info="$RUNNER_TEMP/symbols"; } >"$RUNNER_TEMP/build.log" 2>&1; then
+            echo "Build failed. The log is not shown, to keep the source private; rebuild the same deposit locally to debug."
+            exit 1
+          fi
+          out="$RUNNER_TEMP/apks"; mkdir -p "$out"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            f="build/app/outputs/flutter-apk/app-$abi-release.apk"
+            [ -f "$f" ] || { echo "missing APK for $abi"; exit 1; }
+            mv "$f" "$out/CabinetPass-Verify-$APP_VERSION-build$APP_BUILD-$abi.apk"
+          done
+          (cd "$out" && sha256sum *.apk >SHA256SUMS && ls -lh *.apk | awk '{print "Built " $NF " (" $5 ")"}')
+          echo "APKS=$out" >>"$GITHUB_ENV"
+
+      - name: Remove decrypted source
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/src" "$RUNNER_TEMP/symbols" "$RUNNER_TEMP/build.log" "$RUNNER_TEMP/ci.key"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ env.APKS }}/*.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dep="${{ steps.dep.outputs.name }}"
+          d="deposits/$dep"
+          tag="v${APP_VERSION}-build${APP_BUILD}-${dep}"
+          field() { sed -n "s/^$1: //p" "$d/MANIFEST" | head -1; }
+          sums=$(sed 's/^\([0-9a-f]*\)  \(.*\)$/| `\2` | `\1` |/' "$APKS/SHA256SUMS")
+          cat >"$RUNNER_TEMP/notes.md" <<EOF
+          **Verification build. Not for everyday use.** Install CabinetPass from the [App Store](https://apps.apple.com/app/cabinetpass) or [Google Play](https://play.google.com/store/apps/details?id=com.cabinetpass.app).
+
+          These APKs were built by GitHub Actions from the encrypted source deposit \`${dep}\`, in public view ([workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})). They show the deposit holds the real, buildable CabinetPass source. The app installs as a separate app, "CabinetPass Verify" (\`com.cabinetpass.app.verify\`), and Pro purchases do not work in it.
+
+          Which file: **arm64-v8a** for almost every phone in use today, **armeabi-v7a** for older 32-bit phones, **x86_64** for emulators and Chromebooks.
+
+          | | |
+          |---|---|
+          | App version | ${APP_VERSION} (build ${APP_BUILD}) |
+          | Deposit | \`${dep}\` |
+          | Source commit | \`$(field source_commit)\` |
+          | Snapshot commit | \`$(field snapshot_commit)\` |
+          | Encrypted deposit SHA-256 | \`$(field cipher_sha256)\` |
+
+          | APK | SHA-256 |
+          |---|---|
+          ${sums}
+
+          Check that an APK came from this workflow and this repository:
+
+          \`\`\`
+          gh attestation verify CabinetPass-Verify-${APP_VERSION}-build${APP_BUILD}-arm64-v8a.apk --repo ${{ github.repository }}
+          \`\`\`
+          EOF
+          sed -i 's/^          //' "$RUNNER_TEMP/notes.md"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$APKS"/*.apk "$APKS/SHA256SUMS" --clobber
+            gh release edit "$tag" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$tag" "$APKS"/*.apk "$APKS/SHA256SUMS" \
+              --title "CabinetPass Verify ${APP_VERSION} (build ${APP_BUILD}) · deposit ${dep}" \
+              --notes-file "$RUNNER_TEMP/notes.md" --target "${{ github.sha }}" --latest
+          fi
