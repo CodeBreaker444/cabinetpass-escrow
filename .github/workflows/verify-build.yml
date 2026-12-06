@@ -143,7 +143,7 @@ jobs:
           field() { sed -n "s/^$1: //p" "$d/MANIFEST" | head -1; }
           sums=$(sed 's/^\([0-9a-f]*\)  \(.*\)$/| `\2` | `\1` |/' "$APKS/SHA256SUMS")
           cat >"$RUNNER_TEMP/notes.md" <<EOF
-          **Verification build. Not for everyday use.** Install CabinetPass from the [App Store](https://apps.apple.com/app/cabinetpass) or [Google Play](https://play.google.com/store/apps/details?id=com.cabinetpass.app).
+          **Verification build. Not for everyday use.** Install CabinetPass from the [App Store](https://apps.apple.com/us/app/cabinetpass/id6819596506) or [Google Play](https://play.google.com/store/apps/details?id=com.cabinetpass.app).
 
           These APKs were built by GitHub Actions from the encrypted source deposit \`${dep}\`, in public view ([workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})). They show the deposit holds the real, buildable CabinetPass source. The app installs as a separate app, "CabinetPass Verify" (\`com.cabinetpass.app.verify\`), and Pro purchases do not work in it.
 

@@ -1,5 +1,10 @@
 # CabinetPass source code escrow
 
+[![Verify deposit build](https://github.com/CodeBreaker444/cabinetpass-escrow/actions/workflows/verify-build.yml/badge.svg)](https://github.com/CodeBreaker444/cabinetpass-escrow/actions/workflows/verify-build.yml)
+[![Latest verification build](https://img.shields.io/github/v/release/CodeBreaker444/cabinetpass-escrow?label=verification%20build&sort=date)](https://github.com/CodeBreaker444/cabinetpass-escrow/releases/latest)
+[![Released under](https://img.shields.io/badge/on%20release-GPL--3.0-blue)](GPL-3.0.txt)
+[![Open-Source Promise](https://img.shields.io/badge/CabinetPass-Open--Source%20Promise-34557A)](https://www.cabinetpass.com/promise/)
+
 This repository holds **encrypted** copies of the complete CabinetPass source code: the apps for iPhone, iPad, Mac and Android and the browser extension.
 
 It exists for the [CabinetPass Open-Source Promise](https://www.cabinetpass.com/promise/): if CabinetPass development ever ends, the source is published under the GNU GPL v3. Until then, nobody can read these files. The decryption key is printed on paper and kept in a sealed envelope by an independent escrow agent, who opens it only to carry out a release. See Section 11 of the [Terms of Service](https://www.cabinetpass.com/terms.html#source-release).
