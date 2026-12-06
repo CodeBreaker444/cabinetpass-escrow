@@ -144,6 +144,9 @@ cmd_init() {
   mkdir -p "$dir/deposits"
   cp "$here/cpescrow.sh" "$dir/cpescrow.sh"; chmod +x "$dir/cpescrow.sh"
   [ -f "$here/ESCROW-README.md" ] && [ ! -f "$dir/README.md" ] && cp "$here/ESCROW-README.md" "$dir/README.md"
+  mkdir -p "$dir/docs"
+  [ -f "$here/ESCROW-RELEASE.md" ] && [ ! -f "$dir/docs/RELEASE.md" ] && cp "$here/ESCROW-RELEASE.md" "$dir/docs/RELEASE.md"
+  [ -f "$here/ESCROW-DEPOSITING.md" ] && [ ! -f "$dir/docs/DEPOSITING.md" ] && cp "$here/ESCROW-DEPOSITING.md" "$dir/docs/DEPOSITING.md"
   [ -f "$here/GPL-3.0.txt" ] && [ ! -f "$dir/GPL-3.0.txt" ] && cp "$here/GPL-3.0.txt" "$dir/GPL-3.0.txt"
   if [ -f "$here/verify-build.yml" ] && [ ! -f "$dir/.github/workflows/verify-build.yml" ]; then
     mkdir -p "$dir/.github/workflows"; cp "$here/verify-build.yml" "$dir/.github/workflows/verify-build.yml"
